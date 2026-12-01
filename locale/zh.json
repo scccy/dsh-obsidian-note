@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "笔记先行工作流",
+    "description": "内置 write-notes-like-deepseek Skill 与 note_workflow_preflight：非平凡修改先检索 .agents/notes，命中归属必须更新，未命中先建 proposed；笔记与校验状态绑定工作区。提交前须经终端精确运行 npm run verify-notes。note_sync_obsidian 把笔记单向镜像到可配置的 Obsidian vault（工具参数 / OBSIDIAN_VAULT_PATH / 插件 config / .agents/obsidian.json / 自动探测）。仅门禁 DSH 可识别工具；外部/GUI Git 不受控，工作区须配置校验脚本。",
+    "detail": "docs/DETAIL.md"
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "vaultPath": "/absolute/path/to/your/ObsidianVault",
+  "projectFolder": "dsh-obsidian-note",
+  "autoSync": true
+}

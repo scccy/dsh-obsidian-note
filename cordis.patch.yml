@@ -1,0 +1,4 @@
+- insert:
+    - id: note-first-workflow
+      name: '@local/note-first-workflow'
+      config: {}

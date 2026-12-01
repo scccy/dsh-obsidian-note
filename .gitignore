@@ -1,0 +1,6 @@
+node_modules/
+.DS_Store
+*.log
+
+# 机器私有：本机 Obsidian vault 的绝对路径，随仓库走的模板见 .agents/obsidian.json.example
+.agents/obsidian.json

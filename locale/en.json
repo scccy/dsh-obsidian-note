@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Note-first workflow",
+    "description": "Bundled write-notes-like-deepseek Skill + note_workflow_preflight: inspect .agents/notes first; update a matched owner or create proposed, with state bound to the workspace. Require exact terminal `npm run verify-notes` before commits. note_sync_obsidian mirrors notes one-way into a configurable Obsidian vault (tool argument / OBSIDIAN_VAULT_PATH / plugin config / .agents/obsidian.json / auto-detection). Only recognized DSH-routed tools are gated; external/GUI Git is not, and each workspace must configure the verifier script.",
+    "detail": "docs/DETAIL.en.md"
+  }
+}
