@@ -49,10 +49,60 @@ test('commit gate recognizes shell and named commit tools', () => {
   assert.equal(isCommitCommand({ name: 'git', arguments: { operation: 'commit' } }), true);
 });
 
-test('write tools are gated while read tools remain available', () => {
+test('workspace file writes are gated without misclassifying task orchestration tools', () => {
   assert.equal(isWriteLikeTool({ name: 'workspace_edit' }), true);
+  assert.equal(isWriteLikeTool({ name: 'file_write' }), true);
+  assert.equal(isWriteLikeTool({ name: 'writeFile' }), true);
   assert.equal(isWriteLikeTool({ name: 'terminal' }), true);
+  assert.equal(isWriteLikeTool({ name: 'terminal_exec' }), true);
+  assert.equal(isWriteLikeTool({ name: 'apply_patch' }), true);
   assert.equal(isWriteLikeTool({ name: 'workspace_read' }), false);
+  assert.equal(isWriteLikeTool({ name: 'todo_write' }), false);
+  assert.equal(isWriteLikeTool({ name: 'team_task_update' }), false);
+  assert.equal(isWriteLikeTool({ name: 'task_create' }), false);
+});
+
+test('simple read-only shell commands pass without preflight while ambiguous or mutating commands stay gated', () => {
+  const allowed = [
+    'pwd',
+    'rg -n "cache policy" src',
+    'grep -R cache src',
+    'git status --short',
+    'git diff -- src/policy.js',
+    'git -C repo diff -- src/policy.js',
+    'git branch -a',
+    'git branch --list topic',
+    'git remote -v',
+    'git tag -l',
+    'git config --get user.email',
+    'npm run verify-notes',
+  ];
+  for (const command of allowed) {
+    assert.equal(isWriteLikeTool({ name: 'bash', arguments: { command } }), false, command);
+  }
+
+  const gated = [
+    undefined,
+    'rm -f temp.md',
+    'python -c "print(1)"',
+    'rg --pre "sed s/x/y/" pattern .',
+    'git diff --ext-diff',
+    'git show --textconv HEAD',
+    'rg cache src && echo done',
+    'cat note.md > copy.md',
+    'echo $(pwd)',
+    'find . -exec cat {} \\;',
+    'find . -delete',
+    'git branch topic',
+    'git branch topic"--list"',
+    'git remote add origin https://example.invalid/repo.git',
+    'git tag -a v1 -m release',
+    'git config --add user.email dev@example.invalid',
+    'git -c alias.status=!touch\u0020/tmp/x status',
+  ];
+  for (const command of gated) {
+    assert.equal(isWriteLikeTool({ name: 'bash', arguments: command ? { command } : {} }), true, String(command));
+  }
 });
 
 test('proposed note must meet lifecycle and structure requirements', () => {

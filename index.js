@@ -386,8 +386,10 @@ export function apply(ctx, config = {}) {
     order: 850,
     text: [
       'Note-first workflow: for a user request that may modify files, classify the intended work using the current request and prior conversation before acting.',
-      'Mechanical-only edits (formatting, style-only, tagging, behavior-preserving patch) may use note_workflow_preflight with mode="mechanical".',
+      'For each user request that changes workspace files, the Agent must call note_workflow_preflight exactly once before the first workspace-file or shell write tool call. For mechanical-only edits (formatting, style-only, tagging, behavior-preserving patch), call mode="mechanical"; no decision note is needed, but this is still required to open the write gate. Do not ask the user to call this tool manually.',
+      'Read-only investigation does not require preflight: simple, allowlisted read commands pass without it. Do not treat all shell tools as writes. Compound, redirected, scripted, or otherwise ambiguous shell commands remain gated unless a preflight has opened the write gate.',
       'For non-trivial edits, call note_workflow_preflight mode="inspect" first and search all active .agents/notes entries using topic keywords. Update an owning note; otherwise create a proposed note before product-code edits.',
+      'Do not retry workspace-file or shell writes until the matching preflight has completed; do not repeat preflight for every model step of the same user request.',
       'After reading matches and writing/updating the note, call note_workflow_preflight mode="confirm" with the workspace-relative note path. If a genuinely new decision replaces a matched decision, create a proposed note, pass exact old paths in supersedes, archive them in the same change, and write matching Replaces/Replaced by workspace-relative paths; otherwise update the owning note. Implemented decisions preserve strongest rejected-alternative reasoning; promote proposed notes with code.',
       'After any note change, run npm run verify-notes and fix failures before commit. The DSH tool gate blocks recognized commit calls until that command succeeds after the latest note write.',
       'Do not classify each model step independently: one successful preflight applies to the current user turn. Semantic classification remains your responsibility; do not use line-count or path heuristics as a substitute.',
@@ -396,11 +398,11 @@ export function apply(ctx, config = {}) {
 
   disposers.push(ctx.tools.register({
     name: PREFLIGHT_TOOL,
-    description: 'Inspect active decision notes, confirm a note-first preflight, or mark a purely mechanical task as exempt.',
+    description: 'Inspect active decision notes, confirm a note-first preflight, or open the workspace-write gate for a mechanical task without a decision note.',
     parameters: {
       type: 'object',
       properties: {
-        mode: { type: 'string', enum: ['inspect', 'confirm', 'mechanical'], description: 'inspect searches active notes; confirm validates a note after it has been written; mechanical exempts a purely mechanical change.' },
+        mode: { type: 'string', enum: ['inspect', 'confirm', 'mechanical'], description: 'inspect searches active notes; confirm validates a note after it has been written; mechanical opens the workspace-write gate without requiring a decision note.' },
         topic: { type: 'string', description: 'Short subject of the intended work.' },
         keywords: { type: 'array', items: { type: 'string' }, description: 'Mechanism and module keywords for active-note search.' },
         notePath: { type: 'string', description: 'Workspace-relative proposed/implemented note path to confirm.' },
@@ -639,7 +641,7 @@ export function apply(ctx, config = {}) {
         : [];
       const noteOnlyWrite = canonicalNotePaths.length === paths.length && canonicalNotePaths.length > 0 && canonicalNotePaths.every(Boolean);
       if (!noteOnlyWrite && !isReadLikeTool(execution)) {
-        return { kind: 'deny', reason: '代码/终端写入已被拦截：先调用 note_workflow_preflight；非平凡改动需 inspect 历史笔记、只写入笔记，然后 confirm。纯机械改动选择 mechanical。' };
+        return { kind: 'deny', reason: '代码/终端写入已被拦截：Agent 必须先调用 note_workflow_preflight。纯机械改动调用 mode="mechanical"（无需决策笔记；用户无需手动操作）；非平凡改动调用 mode="inspect"，完成笔记并 confirm 后再写代码。' };
       }
     }
     return next();

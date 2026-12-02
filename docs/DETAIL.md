@@ -9,7 +9,7 @@
 - 明确取代旧决策时，`confirm` 须带 `supersedes`，并要求同批归档（保留正文、写明 `Replaced by:`）与新提案里的 `Replaces:` 双向对应。
 - preflight 与校验状态绑定当前工作区；笔记路径经 canonical 解析后必须仍在工作区 `.agents/notes/` 内。
 - 只接受终端工具精确运行 `npm run verify-notes` 且返回 `exitCode === 0`；内置校验器检查目录/状态/章节、相对链接、归档封印与替代关系双向一致。
-- 对经过 DSH 工具分发器的写入和 Git commit 调用实施顺序门禁；可识别提交须等笔记转为有效 implemented 且校验成功后放行。
+- 对可识别的工作区文件变更工具、明确写命令、复合/不确定 shell 命令和 Git commit 实施顺序门禁；简单且明确只读的命令（如 `pwd`、`rg`、`grep`、`git status`、`git diff`）无需 preflight。`todo_write` 等任务编排工具不属于工作区文件写入，不会被误拦。可识别提交须等笔记转为有效 implemented 且校验成功后放行。
 - 内置 `note_sync_obsidian`：把工作区 `.agents/notes/` 单向镜像到 Obsidian vault 的 `<项目文件夹>/<status>/<category>/<文件>.md`。工作区是唯一真源，vault 只是副本。
 
 ## Obsidian 同步
@@ -27,7 +27,7 @@ vault 路径按优先级解析（越高越优先），不再写死 `~/Library/Ap
 ## 使用
 
 1. 在 DSH 插件管理器安装本 bundle。
-2. 新任务需要修改文件时，先按 Skill 要求调用 `note_workflow_preflight`。
+2. 每个会写文件的请求，第一次写入前由 Agent 调用一次 `note_workflow_preflight`；纯机械改动选 `mechanical`（不写决策笔记，但仍需调用以放行门禁）。
 3. 非平凡改动先搜索活跃笔记，再更新已有笔记或创建 proposed 笔记，并用 `confirm` 验证。
 4. 实现后将笔记转为 implemented；若新方案取代旧决策，同批把旧篇移入 archived 并写双向替代链接，然后运行 `npm run verify-notes`。
 5. 若项目尚无此脚本，将 `scripts/verify-notes.mjs` 复制到项目的 `scripts/`，并在 `package.json` 的 `scripts` 中配置 `"verify-notes": "node ./scripts/verify-notes.mjs"`。

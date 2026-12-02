@@ -7,7 +7,7 @@
 ## 能力
 
 1. **内置 Skill `write-notes-like-deepseek`**：安装插件即获得，无需全局安装同名技能。
-2. **笔记先行门禁**：非平凡改动前必须先 `note_workflow_preflight`（`inspect` → 写/更新笔记 → `confirm`），确认前拒绝其他写入与提交；纯机械改动可用 `mechanical` 直接放行。
+2. **笔记先行门禁**：每个会修改工作区文件的请求，在首次工作区文件或终端写入前，Agent 都先调用一次 `note_workflow_preflight`；非平凡改动走 `inspect` → 写/更新笔记 → `confirm`，纯机械改动走 `mechanical`（不写决策笔记，但仍需调用以打开写入门禁）。简单且明确只读的命令（如 `pwd`、`rg`、`grep`、`git status`、`git diff`）无需 preflight；复合命令、重定向、脚本/解释器及其他无法确认只读的命令仍保守门禁。确认前拒绝工作区文件写入与提交；不拦截 todo/task 等编排工具。
 3. **提交前校验**：`git commit` 前必须本轮真正跑过 `npm run verify-notes` 且退出码为 0，笔记写入会清除已有校验状态。
 4. **Obsidian 单向同步**：`note_sync_obsidian` 把 `.agents/notes/**` 镜像到 `<vault>/<项目文件夹>/<status>/<category>/`，工作区永远是唯一真源。
 
@@ -48,7 +48,7 @@ cp .agents/obsidian.json.example .agents/obsidian.json
 
 | 工具 | 作用 |
 | --- | --- |
-| `note_workflow_preflight` | `inspect` 检索活跃笔记；`confirm` 校验本轮笔记；`mechanical` 声明纯机械改动 |
+| `note_workflow_preflight` | 工作区文件/终端写入前每请求调用一次；`inspect` 检索活跃笔记；`confirm` 校验本轮笔记；`mechanical` 放行纯机械改动（不需要决策笔记） |
 | `note_sync_obsidian` | 把笔记单向镜像到 vault；支持 `vaultPath` / `projectFolder` / `notePaths` / `dryRun` / `prune` |
 
 同步语义：内容不一致才写；vault 同名文件视为副本直接覆盖；只有 `prune: true` 才删除 vault 项目文件夹内工作区已不存在的 `.md`。父目录缺失时用 `mkdir -p` 补建。

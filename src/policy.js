@@ -76,11 +76,110 @@ export function isSuccessfulVerifyResult(result) {
   return result.value.exitCode === 0;
 }
 
+const SHELL_TOOL = /(?:^|[_-])(?:bash|terminal|shell|command|subprocess|run_code|exec)(?:$|[_-])/;
+const READ_ONLY_COMMANDS = new Set([
+  'pwd', 'ls', 'dir', 'tree', 'cat', 'head', 'tail', 'less', 'more',
+  'grep', 'egrep', 'fgrep', 'rg', 'find', 'stat', 'file', 'wc', 'du', 'df',
+  'uname', 'whoami', 'id',
+]);
+const SHELL_CONTROL_SYNTAX = /[\r\n;|&><`$]/;
+const UNSAFE_FIND_OPERATORS = new Set(['-delete', '-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprint0', '-fprintf', '-fls']);
+const UNSAFE_SEARCH_OPTIONS = new Set(['--pre', '--pre-glob']);
+const GIT_READ_ONLY_COMMANDS = new Set(['status', 'diff', 'log', 'show', 'branch', 'rev-parse', 'ls-files', 'remote', 'tag', 'config', 'describe', 'rev-list', 'name-rev']);
+
+function tokenizeSimpleCommand(command) {
+  const source = String(command ?? '').trim();
+  if (!source || SHELL_CONTROL_SYNTAX.test(source) || source.includes('\\')) return undefined;
+  const tokens = [];
+  let index = 0;
+  while (index < source.length) {
+    while (/\s/.test(source[index] ?? '')) index += 1;
+    if (index >= source.length) break;
+    const quote = source[index] === '"' || source[index] === "'" ? source[index] : undefined;
+    if (quote) {
+      const end = source.indexOf(quote, index + 1);
+      if (end < 0) return undefined;
+      const token = source.slice(index + 1, end);
+      if (!token || (end + 1 < source.length && !/\s/.test(source[end + 1]))) return undefined;
+      tokens.push(token);
+      index = end + 1;
+      continue;
+    }
+    const start = index;
+    while (index < source.length && !/\s/.test(source[index])) {
+      if (source[index] === '"' || source[index] === "'") return undefined;
+      index += 1;
+    }
+    tokens.push(source.slice(start, index));
+  }
+  return tokens.length ? tokens : undefined;
+}
+
+function isReadOnlyGitCommand(tokens) {
+  let index = 1;
+  while (index < tokens.length) {
+    const token = tokens[index];
+    if (token === '-C' || token === '--git-dir' || token === '--work-tree') {
+      if (index + 1 >= tokens.length) return false;
+      index += 2;
+      continue;
+    }
+    if (/^--(?:git-dir|work-tree)=/.test(token)) { index += 1; continue; }
+    if (['--no-pager', '--no-optional-locks', '--bare', '--literal-pathspecs', '--glob-pathspecs', '--icase-pathspecs', '--paginate'].includes(token)) { index += 1; continue; }
+    if (token.startsWith('-')) return false;
+    break;
+  }
+  const subcommand = tokens[index]?.toLowerCase();
+  const args = tokens.slice(index + 1);
+  if (subcommand === 'branch') {
+    const listingOptions = new Set(['-a', '--all', '-r', '--remotes', '-v', '--verbose', '-vv', '-l', '--list', '--no-color']);
+    const explicitList = args.includes('-l') || args.includes('--list');
+    const optionsOnly = args.length > 0 && args.every((token) => listingOptions.has(token) || /^--(?:sort|format)=/.test(token));
+    if (args.length && !explicitList && !optionsOnly) return false;
+    return args.every((token) => listingOptions.has(token) || /^--(?:sort|format)=/.test(token) || (explicitList && !token.startsWith('-')));
+  }
+  if (subcommand === 'remote') return args.length === 0 || (args.length === 1 && ['-v', '--verbose'].includes(args[0]));
+  if (subcommand === 'tag') {
+    if (!args.length) return true;
+    if (!args.includes('-l') && !args.includes('--list')) return false;
+    return args.every((token) => ['-l', '--list', '-n', '--no-column'].includes(token) || /^-[0-9]+$/.test(token) || !token.startsWith('-'));
+  }
+  if (subcommand === 'config') {
+    const readModes = new Set(['--get', '--get-all', '--get-regexp', '--list', '-l']);
+    const readOptions = new Set(['--show-origin', '--show-scope', '--null', '-z', '--name-only', '--includes', '--no-includes', '--global', '--system', '--local', '--worktree']);
+    const writeModes = new Set(['--add', '--replace-all', '--unset', '--unset-all', '--rename-section', '--remove-section', '--edit']);
+    if (args.some((token) => writeModes.has(token)) || !args.some((token) => readModes.has(token))) return false;
+    return args.every((token) => readModes.has(token) || readOptions.has(token) || !token.startsWith('-'));
+  }
+  if (!GIT_READ_ONLY_COMMANDS.has(subcommand)) return false;
+  const commandsWithExternalDiff = new Set(['diff', 'show', 'log']);
+  if (commandsWithExternalDiff.has(subcommand) && args.some((token) => ['--ext-diff', '--textconv'].includes(token))) return false;
+  return !args.some((token) => /^--output(?:=|$)/.test(token) || token === '-o');
+}
+
+function isClearlyReadOnlyShellCommand(command) {
+  const tokens = tokenizeSimpleCommand(command);
+  if (!tokens) return false;
+  if (tokens[0] === 'npm' && tokens.length === 3 && tokens[1] === 'run' && tokens[2] === 'verify-notes') return true;
+  if (tokens[0] === 'git') return isReadOnlyGitCommand(tokens);
+  const executable = tokens[0].toLowerCase();
+  if (!READ_ONLY_COMMANDS.has(executable)) return false;
+  if (executable === 'find' && tokens.some((token) => UNSAFE_FIND_OPERATORS.has(token))) return false;
+  if (['grep', 'egrep', 'fgrep', 'rg'].includes(executable) && tokens.some((token) => UNSAFE_SEARCH_OPTIONS.has(token) || [...UNSAFE_SEARCH_OPTIONS].some((option) => token.startsWith(`${option}=`)))) return false;
+  if (executable === 'tail' && tokens.some((token) => ['-f', '--follow'].includes(token))) return true;
+  return true;
+}
+
 export function isWriteLikeTool(execution) {
-  const name = String(execution?.name ?? '').toLowerCase();
-  return /(?:^|[_-])(write|edit|patch|delete|move|replace|create|apply)(?:$|[_-])/.test(name)
-    || /(?:shell|terminal|bash|command|subprocess|run_code|exec)/.test(name)
-    || /file.*(?:write|edit|patch|delete|move|create)/.test(name);
+  const name = String(execution?.name ?? '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+  if (SHELL_TOOL.test(name)) {
+    const commands = extractNamedStrings(execution?.arguments, new Set(['command', 'cmd']));
+    return commands.length === 0 || commands.some((command) => !isClearlyReadOnlyShellCommand(command));
+  }
+  if (/^(?:apply_patch|write|edit|patch|delete|move|replace|create|rename|touch|mkdir)$/.test(name)) return true;
+  const mutation = /(?:^|[_-])(?:write|edit|patch|delete|move|replace|create|apply|rename|touch|mkdir)(?:$|[_-])/.test(name);
+  const workspaceResource = /(?:^|[_-])(?:workspace|file|files|source|code|note|text|directory|folder)(?:$|[_-])/.test(name);
+  return mutation && workspaceResource;
 }
 
 export function isReadLikeTool(execution) {

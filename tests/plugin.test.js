@@ -21,6 +21,7 @@ function harness(initialNotes = {}, config = {}) {
   const directories = new Set();
   const events = new Map();
   const tools = new Map();
+  const promptSections = [];
   const isDirectory = (target) => {
     const prefix = `${target}${path.sep}`;
     return directories.has(target) || target === path.resolve(cwd, '.agents/notes') || [...files.keys()].some((file) => file.startsWith(prefix));
@@ -60,7 +61,7 @@ function harness(initialNotes = {}, config = {}) {
   const ctx = {
     skills: { register: () => () => {} },
     tools: { register: (definition) => { tools.set(definition.name, definition); return () => {}; } },
-    systemPrompt: { section: () => () => {} },
+    systemPrompt: { section: (section) => { promptSections.push(section); return () => {}; } },
     workingDirectory: { ensure: async () => cwd },
     fs,
     get: (name) => (name === 'subprocess' ? subprocess : undefined),
@@ -78,6 +79,7 @@ function harness(initialNotes = {}, config = {}) {
     files,
     directories,
     tools,
+    promptSections,
     signal,
     setWorkspace(value) { cwd = value; },
     async beginTurn(turn = 1) { await events.get('agent/pre-step')({ agent, turn }, async () => ({ kind: 'continue' })); },
@@ -90,6 +92,40 @@ function harness(initialNotes = {}, config = {}) {
     dispose,
   };
 }
+
+test('system prompt requires agent-issued mechanical preflight before write tools', async () => {
+  const h = harness();
+  const workflowPrompt = h.promptSections.find((section) => section.name === 'note-first-workflow')?.text ?? '';
+  assert.match(workflowPrompt, /must call note_workflow_preflight exactly once before the first workspace-file or shell write tool call/i);
+  assert.match(workflowPrompt, /Do not ask the user to call this tool manually/i);
+
+  await h.beginTurn();
+  assert.equal((await h.execute('todo_write', { todos: [] })).kind, 'continue');
+  assert.equal((await h.execute('team_task_update', { task_id: 'example' })).kind, 'continue');
+  const command = { command: 'rm -f /workspace/.agents/notes/proposed/bug-fix/stale-note.md' };
+  const denied = await h.execute('bash', command);
+  assert.equal(denied.kind, 'deny');
+  assert.match(denied.reason, /Agent 必须先调用 note_workflow_preflight.*mode="mechanical".*用户无需手动操作/);
+  const mechanical = await h.runPreflight({ mode: 'mechanical', topic: 'remove stale proposed note' });
+  assert.equal(mechanical.status, 'mechanical-exempt');
+  assert.equal((await h.execute('bash', command)).kind, 'continue');
+
+  await h.beginTurn(2);
+  assert.equal((await h.execute('bash', command)).kind, 'deny');
+  h.dispose();
+});
+
+test('read-only shell investigation is allowed before preflight while ambiguous commands remain gated', async () => {
+  const h = harness();
+  await h.beginTurn();
+
+  for (const command of ['pwd', 'rg -n "cache policy" .', 'grep -R cache src', 'git status --short', 'git diff -- src/policy.js']) {
+    assert.equal((await h.execute('bash', { command })).kind, 'continue', command);
+  }
+  assert.equal((await h.execute('bash', { command: 'git branch new-topic' })).kind, 'deny');
+  assert.equal((await h.execute('bash', { command: 'rg cache . && rm -f file' })).kind, 'deny');
+  h.dispose();
+});
 
 test('preflight requires updating an owning note and rejects spoofed verification', async () => {
   const h = harness({ [notePath]: noteContent });
